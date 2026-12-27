@@ -1,247 +1,235 @@
 import SlideView from '@/components/slideView';
-import { generateNickname } from '@/helpers/generateNickname';
-import getDrinkIcon, { getNextIcon } from '@/helpers/getDrinkIcon';
-import { retrieveData, updateData } from '@/helpers/storage';
-import React, { JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, createInitialState, createSlide, reducer, Slide } from '@/helpers/state';
+import { updateData, retrieveData } from '@/helpers/storage';
+import React, { JSX, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
+  Alert,
+  FlatList,
   Linking,
+  Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Pressable,
   Text,
   useColorScheme,
-  View
+  useWindowDimensions,
+  View,
 } from 'react-native';
-import { Menu, MenuOption, MenuOptions, MenuProvider, MenuTrigger } from 'react-native-popup-menu';
-import Swiper from 'react-native-swiper';
-import styles from './styles';
+import styles from '@/styles';
 
-export interface Slide {
-  count: number;
-  drinks: { name: string; time: number }[],
-  drinkName: string,
-  icon: number,
-  graph: { value: number }[],
-  counterName: string,
-}
-
-const blankPerson = {
-  count: 0,
-  drinks: [],
-  drinkName: 'Beer',
-  icon: 0x1f37a,
-  graph: [],
-  counterName: generateNickname(),
-}
+const PRIVACY_POLICY_URL = 'https://github.com/poooow/bCounter/blob/master/privacy_policy.md';
 
 export default function Home(): JSX.Element {
-  const [isDarkMode, setIsDarkMode] = useState(useColorScheme() === 'dark')
-  const [isAdvancedMode, setIsAdvancedMode] = useState(false);
-  const [currentSlideId, setCurrentSlideId] = useState(0);
-  const [slides, setSlides] = useState<Slide[]>([JSON.parse(JSON.stringify(blankPerson))])
+  const colorScheme = useColorScheme();
+  const [initialState] = useState(() => createInitialState(colorScheme === 'dark'));
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const [isMenuVisible, setIsMenuVisible] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [isStorageReady, setIsStorageReady] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const listRef = useRef<FlatList<Slide | null>>(null);
+  const { width } = useWindowDimensions();
+  const pages = useMemo(() => [...state.slides, null], [state.slides]);
+  const pageIndex = Math.min(state.currentSlideId, pages.length - 1);
+
+  const loadSavedState = useCallback(async () => {
+    try {
+      const savedState = await retrieveData(initialState);
+      if (savedState) dispatch({ type: 'hydrate', state: savedState });
+      setIsStorageReady(true);
+      setStorageError(null);
+    } catch (error) {
+      console.error('Unable to load saved counter data:', error);
+      setStorageError('Saved data could not be loaded. Changes may not be saved.');
+    } finally {
+      setIsLoaded(true);
+    }
+  }, [initialState]);
 
   useEffect(() => {
-    (async () => {
-      const data = await retrieveData() as any
-      data?.isDarkMode && setIsDarkMode(data.isDarkMode)
-      data?.isAdvancedMode && setIsAdvancedMode(data.isAdvancedMode)
-      data?.currentSlideId && setCurrentSlideId(data.currentSlideId)
-      data?.slides && setSlides(data.slides)
-    })();
-  }, [])
+    let active = true;
+    retrieveData(initialState)
+      .then(savedState => {
+        if (!active) return;
+        if (savedState) dispatch({ type: 'hydrate', state: savedState });
+        setIsStorageReady(true);
+        setStorageError(null);
+      })
+      .catch(error => {
+        if (!active) return;
+        console.error('Unable to load saved counter data:', error);
+        setStorageError('Saved data could not be loaded. Changes may not be saved.');
+      })
+      .finally(() => {
+        if (active) setIsLoaded(true);
+      });
 
-  const firstUpdate = useRef(true);
+    return () => {
+      active = false;
+    };
+  }, [initialState]);
+
+  const saveState = useCallback(async (nextState: AppState) => {
+    try {
+      await updateData(nextState);
+      setStorageError(null);
+    } catch (error) {
+      console.error('Unable to save counter data:', error);
+      setStorageError('Changes could not be saved. Tap to retry.');
+    }
+  }, []);
+
   useEffect(() => {
-    if (firstUpdate.current) {
-      firstUpdate.current = false;
-      return;
+    if (!isStorageReady) return;
+    const timeout = setTimeout(() => {
+      void saveState(state);
+    }, 300);
+    return () => clearTimeout(timeout);
+  }, [isStorageReady, saveState, state]);
+
+  useEffect(() => {
+    listRef.current?.scrollToIndex({ index: pageIndex, animated: false });
+  }, [pageIndex, width]);
+
+  const onScrollEnd = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const index = Math.round(event.nativeEvent.contentOffset.x / width);
+    if (index !== state.currentSlideId) dispatch({ type: 'selectSlide', index });
+  }, [state.currentSlideId, width]);
+
+  const openPrivacyPolicy = useCallback(async () => {
+    setIsMenuVisible(false);
+    try {
+      await Linking.openURL(PRIVACY_POLICY_URL);
+    } catch (error) {
+      console.error('Unable to open the privacy policy:', error);
+      Alert.alert('Unable to open link', 'Please try again later.');
+    }
+  }, []);
+
+  const retryStorage = useCallback(() => {
+    if (isStorageReady) {
+      void saveState(state);
+    } else {
+      void loadSavedState();
+    }
+  }, [isStorageReady, loadSavedState, saveState, state]);
+
+  const renderPage = useCallback(({ item, index }: { item: Slide | null; index: number }) => {
+    if (!item) {
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add counter"
+          onPress={() => dispatch({ type: 'addSlide', slide: createSlide() })}
+          style={[styles.lastSwipe, { width }]}
+        >
+          <Text style={[styles.lastSwipeText, { color: state.isDarkMode ? '#666' : '#ccc' }]}>+</Text>
+        </Pressable>
+      );
     }
 
-    updateData({ isDarkMode, isAdvancedMode, currentSlideId, slides })
-  }, [isDarkMode, isAdvancedMode, currentSlideId, slides]);
-
-  useEffect(() => {
-    const updateGraph = () => {
-
-      if (!slides[currentSlideId]) return; // Slide with + button
-
-      let graph = [];
-
-      // Generates array of time differences for graph
-      for (let i = 1; i < slides[currentSlideId].drinks.length; i++) {
-        graph.push(slides[currentSlideId].drinks[i].time - slides[currentSlideId].drinks[i - 1].time);
-      }
-
-      let newSlides = [...slides]
-      newSlides[currentSlideId].graph = graph.map((value) => ({ value }));
-      setSlides(slides)
-    };
-    updateGraph()
-  }, [slides, currentSlideId])
-
-  const createSlide = useCallback(() => {
-    // Duplicate object
-    const newSlide = JSON.parse(JSON.stringify(blankPerson));
-    newSlide.counterName = generateNickname()
-    setSlides(current => [...current, newSlide])
-  }, [])
-
-  const deleteSlide = useCallback(() => {
-    let newSlides = [...slides]
-    newSlides.splice(currentSlideId, 1)
-    setSlides(newSlides)
-  }, [slides, currentSlideId])
-
-  /*
-   * Update counter name
-   */
-  const setCounterName = useCallback((name: string) => {
-    let newPersons = [...slides];
-    newPersons[currentSlideId].counterName = name;
-    setSlides(newPersons)
-  }, [slides, currentSlideId])
-
-  /*
-   * Update drink name and icon if matches keyword
-   */
-  const setDrinkName = useCallback((name: string) => {
-    let newPersons = [...slides];
-    const drinkIcon = getDrinkIcon(name);
-    if (drinkIcon) newPersons[currentSlideId].icon = drinkIcon;
-    newPersons[currentSlideId].drinkName = name;
-    setSlides(newPersons)
-  }, [slides, currentSlideId])
-
-  /*
-   * Add drink for current person
-   */
-  const increment = useCallback(() => {
-    const currentTime = Date.now();
-    
-    const name = String.fromCodePoint(slides[currentSlideId].icon) + ' ' + slides[currentSlideId].drinkName;
-    
-    const newDrink = { 'name': name, 'time': currentTime };
-    
-    let newSlides = [...slides];
-    newSlides[currentSlideId].count++;
-    newSlides[currentSlideId].drinks.push(newDrink);
-    setSlides(newSlides)
-  }, [slides, currentSlideId])
-
-  /*
-   * Remove last drink for current person
-   */
-  const decrement = useCallback(() => {
-    // Cant be less than 0 drinks
-    if (slides[currentSlideId]?.count < 1) return;
-    
-    let newSlides = [...slides];
-    newSlides[currentSlideId].count--;
-    newSlides[currentSlideId].drinks.pop();
-    setSlides(newSlides)
-  }, [slides, currentSlideId])
-
-  /*
-   * Clear all drinks of current person
-   */
-  const clear = useCallback(() => {
-    let newSlides = [...slides];
-    newSlides[currentSlideId].count = 0;
-    newSlides[currentSlideId].drinks = [];
-    newSlides[currentSlideId].graph = [];
-    setSlides(newSlides)
-  }, [slides, currentSlideId]);
-
-  const rotateIcon = useCallback(() => {
-    setSlides(current => {
-      const newSlides = [...current];
-      newSlides[currentSlideId].icon = getNextIcon(newSlides[currentSlideId].icon);
-      return newSlides;
-    })
-  }, [currentSlideId]);
-
-  // Fill up slides Array
-  const slideViews = useMemo(() => {
-    const views = slides.map((slide, index) => (
-      <SlideView
-        key={index}
-        slideId={index}
-        slide={slide}
-        isAdvancedMode={isAdvancedMode}
-        isDarkMode={isDarkMode}
-        setCounterName={setCounterName}
-        setDrinkName={setDrinkName}
-        increment={increment}
-        decrement={decrement}
-        rotateIcon={rotateIcon}
-        clear={clear}
-      />
-    ))
-
-    // Last slide with add-person button
-    views.push(
-      <View key={9999} style={styles.lastSwipe}>
-        <Text onPress={createSlide} style={[styles.lastSwipeText, { color: isDarkMode ? '#666' : '#ccc' }]}>
-          +
-        </Text>
+    return (
+      <View style={{ width }}>
+        <SlideView
+          key={index}
+          slideId={index}
+          slide={item}
+          isAdvancedMode={state.isAdvancedMode}
+          isDarkMode={state.isDarkMode}
+          setCounterName={name => dispatch({ type: 'setCounterName', name })}
+          setDrinkName={name => dispatch({ type: 'setDrinkName', name })}
+          increment={() => dispatch({ type: 'increment', time: Date.now() })}
+          decrement={() => dispatch({ type: 'decrement' })}
+          rotateIcon={() => dispatch({ type: 'rotateIcon' })}
+          clear={() => dispatch({ type: 'clear' })}
+        />
       </View>
-    )
+    );
+  }, [state.isAdvancedMode, state.isDarkMode, width]);
 
-    return views
-  }, [slides, isAdvancedMode, isDarkMode, setCounterName, setDrinkName, increment, decrement, clear, createSlide])
+  if (!isLoaded) {
+    return (
+      <View style={styles.loading}>
+        <Text>Loading counters…</Text>
+      </View>
+    );
+  }
 
   return (
-    <MenuProvider>
-      <View style={[styles.menu, { backgroundColor: isDarkMode ? '#000' : '#fff' }]}>
-        <Menu>
-          <MenuTrigger>
-            <Text
-              style={[styles.menuTrigger, { color: isDarkMode ? '#666' : '#ccc' }]}>&#x22EE;</Text>
-          </MenuTrigger>
-          <MenuOptions>
-            <MenuOption
-              onSelect={() => Linking.openURL('https://github.com/poooow/bCounter/blob/master/privacy_policy.md')}>
-              <Text style={styles.menuItem}>Privacy policy</Text>
-            </MenuOption>
-            <MenuOption onSelect={() => setIsAdvancedMode(!isAdvancedMode)}>
-              <Text style={styles.menuItem}>{isAdvancedMode ? 'Disable ' : ''}Advanced mode</Text>
-            </MenuOption>
-            <MenuOption onSelect={() => setIsDarkMode(!isDarkMode)}>
-              <Text style={styles.menuItem}>{isDarkMode ? 'Disable ' : ''}Dark mode</Text>
-            </MenuOption>
-            {currentSlideId !== slides.length ?
-              <MenuOption onSelect={deleteSlide}>
-                <Text style={styles.menuItem}>Delete counter</Text>
-              </MenuOption>
-              : null}
-          </MenuOptions>
-        </Menu>
+    <View style={[styles.screen, { backgroundColor: state.isDarkMode ? '#000' : '#fff' }]}>
+      <View style={[styles.menu, { backgroundColor: state.isDarkMode ? '#000' : '#fff' }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open menu"
+          onPress={() => setIsMenuVisible(true)}
+        >
+          <Text style={[styles.menuTrigger, { color: state.isDarkMode ? '#666' : '#ccc' }]}>&#x22EE;</Text>
+        </Pressable>
       </View>
-      <Swiper
-        containerStyle={{ backgroundColor: isDarkMode ? '#000' : '#fff' }}
-        loop={false}
-        index={currentSlideId}
-        dot={<View style={{
-          backgroundColor: isDarkMode ? '#222' : '#eee',
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          marginLeft: 3,
-          marginRight: 3,
-          marginTop: 3,
-          marginBottom: 3,
-        }} />}
-        activeDot={<View style={{
-          backgroundColor: isDarkMode ? '#444' : '#ccc',
-          width: 8,
-          height: 8,
-          borderRadius: 4,
-          marginLeft: 3,
-          marginRight: 3,
-          marginTop: 3,
-          marginBottom: 3,
-        }} />}
-        onIndexChanged={(index: number) => setCurrentSlideId(index)}
+      {storageError ? (
+        <Pressable accessibilityRole="button" onPress={retryStorage} style={styles.storageError}>
+          <Text style={styles.storageErrorText}>{storageError}</Text>
+        </Pressable>
+      ) : null}
+      <FlatList
+        ref={listRef}
+        data={pages}
+        extraData={state}
+        horizontal
+        pagingEnabled
+        showsHorizontalScrollIndicator={false}
+        initialScrollIndex={pageIndex}
+        getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+        keyExtractor={(item) => item?.id ?? 'add-counter'}
+        renderItem={renderPage}
+        onMomentumScrollEnd={onScrollEnd}
+        onScrollToIndexFailed={() => {
+          listRef.current?.scrollToOffset({ offset: width * pageIndex, animated: false });
+        }}
+      />
+      <Modal
+        animationType="fade"
+        transparent
+        visible={isMenuVisible}
+        onRequestClose={() => setIsMenuVisible(false)}
       >
-        {slideViews}
-      </Swiper>
-    </MenuProvider>
+        <Pressable style={styles.menuBackdrop} onPress={() => setIsMenuVisible(false)}>
+          <View style={styles.menuOptions}>
+            <Pressable onPress={openPrivacyPolicy} style={styles.menuOption}>
+              <Text style={styles.menuItem}>Privacy policy</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                dispatch({ type: 'setAdvancedMode', enabled: !state.isAdvancedMode });
+                setIsMenuVisible(false);
+              }}
+              style={styles.menuOption}
+            >
+              <Text style={styles.menuItem}>{state.isAdvancedMode ? 'Disable ' : ''}Advanced mode</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                dispatch({ type: 'setDarkMode', enabled: !state.isDarkMode });
+                setIsMenuVisible(false);
+              }}
+              style={styles.menuOption}
+            >
+              <Text style={styles.menuItem}>{state.isDarkMode ? 'Disable ' : ''}Dark mode</Text>
+            </Pressable>
+            {state.currentSlideId < state.slides.length ? (
+              <Pressable
+                onPress={() => {
+                  dispatch({ type: 'deleteSlide' });
+                  setIsMenuVisible(false);
+                }}
+                style={styles.menuOption}
+              >
+                <Text style={styles.menuItem}>Delete counter</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </Pressable>
+      </Modal>
+    </View>
   );
 }

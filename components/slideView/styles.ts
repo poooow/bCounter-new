@@ -16,6 +16,8 @@ export default StyleSheet.create({
   drinkNameInput: {
     fontSize: 40,
     color: textColorLight,
+    textAlign: 'center',
+    width: '90%',
   },
   counterName: {
   },

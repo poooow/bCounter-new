@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import { Dimensions, StyleSheet } from "react-native";
+import { Dimensions, StyleSheet } from 'react-native';
 
 const textColor = '#555555';
 const textColorLight = '#cccccc';
@@ -8,10 +8,40 @@ const backgroundColor = '#ffffff';
 const STATUSBAR_HEIGHT = Constants.statusBarHeight;
 
 export default StyleSheet.create({
+    screen: {
+        flex: 1,
+    },
+    loading: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     menu: {
         marginTop: STATUSBAR_HEIGHT,
         height: 56,
         alignItems: 'flex-end'
+    },
+    menuBackdrop: {
+        flex: 1,
+        alignItems: 'flex-end',
+        justifyContent: 'flex-start',
+        paddingTop: STATUSBAR_HEIGHT + 48,
+        paddingRight: 8,
+        backgroundColor: 'rgba(0, 0, 0, 0.25)',
+    },
+    menuOptions: {
+        minWidth: 180,
+        paddingVertical: 6,
+        backgroundColor: '#fff',
+        elevation: 8,
+        shadowColor: '#000',
+        shadowOpacity: 0.2,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 3 },
+    },
+    menuOption: {
+        minHeight: 44,
+        justifyContent: 'center',
     },
     menuTrigger: {
         fontSize: 35,
@@ -25,6 +55,17 @@ export default StyleSheet.create({
         paddingBottom: 5,
         fontSize: 15,
         color: textColor,
+    },
+    storageError: {
+        marginHorizontal: 12,
+        marginBottom: 8,
+        padding: 10,
+        backgroundColor: '#8b1e1e',
+        borderRadius: 6,
+    },
+    storageErrorText: {
+        color: '#fff',
+        textAlign: 'center',
     },
     content: {
         marginTop: STATUSBAR_HEIGHT + 40,

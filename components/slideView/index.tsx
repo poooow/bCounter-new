@@ -1,6 +1,6 @@
-import { Slide } from '@/app/index';
+import { Slide } from '@/helpers/state';
 import { timestampToTime } from '@/helpers/timestampToTime';
-import React, { JSX } from 'react';
+import React, { JSX, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -28,6 +28,10 @@ interface Props {
 
 export default function SlideView(props: Props): JSX.Element {
   const { slideId, slide, isDarkMode, isAdvancedMode, setCounterName, setDrinkName, increment, decrement, rotateIcon, clear } = props;
+  const [drinkName, setDrinkNameInput] = useState(slide.drinkName);
+  const graph = slide.drinks.slice(1).map((drink, index) => ({
+    value: drink.time - slide.drinks[index].time,
+  }));
 
   return (
     <View key={slideId}>
@@ -43,8 +47,19 @@ export default function SlideView(props: Props): JSX.Element {
           : null}
         <TextInput
           style={[styles.drinkNameInput, { color: isDarkMode ? '#666' : '#ccc', marginTop: isAdvancedMode ? 0 : '20%' }]}
-          onChangeText={setDrinkName}
-          value={slide.drinkName}
+          accessibilityLabel="Drink name"
+          placeholder="Beer"
+          onChangeText={name => {
+            setDrinkNameInput(name);
+            setDrinkName(name);
+          }}
+          onBlur={() => {
+            if (!drinkName.trim()) {
+              setDrinkNameInput('Beer');
+              setDrinkName('Beer');
+            }
+          }}
+          value={drinkName}
         />
         <View style={{ flexDirection: 'row' }}>
           <Text
@@ -99,20 +114,22 @@ export default function SlideView(props: Props): JSX.Element {
               </Text>
             </ScrollView>
             <View style={styles.graph}>
-              <BarChart
-                data={slide.graph.map((ms) => ({ value: (ms.value / 1000 / 60) }))}
-                frontColor={isDarkMode ? '#666' : '#ccc'}
-                spacing={4}
-                hideRules
-                barWidth={100 / slide.graph.length}
-                disablePress
-                yAxisColor='transparent'
-                yAxisTextStyle={{ color: isDarkMode ? '#666' : '#ccc' }}
-                xAxisColor={isDarkMode ? '#666' : '#ccc'}
-                height={120}
-                noOfSections={5}
-                yAxisLabelSuffix=' min'
-              />
+              {graph.length > 0 ? (
+                <BarChart
+                  data={graph.map(interval => ({ value: interval.value / 1000 / 60 }))}
+                  frontColor={isDarkMode ? '#666' : '#ccc'}
+                  spacing={4}
+                  hideRules
+                  barWidth={100 / graph.length}
+                  disablePress
+                  yAxisColor="transparent"
+                  yAxisTextStyle={{ color: isDarkMode ? '#666' : '#ccc' }}
+                  xAxisColor={isDarkMode ? '#666' : '#ccc'}
+                  height={120}
+                  noOfSections={5}
+                  yAxisLabelSuffix=" min"
+                />
+              ) : null}
             </View>
           </View>
           : null}
